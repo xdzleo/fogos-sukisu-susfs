@@ -22,6 +22,26 @@ Base        MMI-V1UGS35H.75-14-3-6 + techpacks display/video/audio/camera/dataip
 | SUSFS `sus_path` e `sus_map` | **desligados** (ver limitações) |
 | Conceder root a apps | OK |
 
+## ⚠️ Antes de tudo: confira se o seu kernel bate
+
+Este kernel reproduz **de propósito** a string de versão do kernel de fábrica de uma build específica. É isso que faz os 64 módulos pré-compilados do vendor continuarem carregando — eles são checados com `CONFIG_MODVERSIONS=y`, e um `vermagic` diferente faz **todos** serem recusados no boot: sem touch, sem áudio, sem wifi, sem câmera.
+
+```bash
+adb shell uname -r
+```
+
+Tem que sair **exatamente** isto:
+
+```
+5.4.295-moto-17304-ga0de13f1d3b1
+```
+
+Se sair qualquer outra coisa (outra OTA, outra região, g45), **não instale o zip**. Você não vai brickar — dá para voltar pelo fastboot — mas o aparelho sobe sem touch e sem rede, o que é bem chato de reverter.
+
+Nesse caso, compile o seu: em `scripts/06-build.sh` troque a variável `UTS` pela string que o seu `uname -r` mostrou (a parte depois de `5.4.295`) e siga o passo a passo de compilação abaixo. O portão de ABI vai confirmar se ficou compatível antes de você flashar.
+
+Build de referência deste release: `V1UGS35H.75-14-6-2-2` (`ro.build.display.id`).
+
 ## Instalação
 
 Requer **bootloader destravado**. Faça backup do seu boot antes:
@@ -39,7 +59,30 @@ Para voltar atrás:
 fastboot flash boot_a boot_backup.img
 ```
 
-> Só instale se seu aparelho for `fogos` com **ROM de fábrica Android 15**. Em ROM custom (LineageOS etc.) os módulos do vendor são outros e isto não serve.
+> Só instale se seu aparelho for `fogos` com **ROM de fábrica Android 15** e o `uname -r` acima bater. Em ROM custom (LineageOS etc.) os módulos do vendor são outros e isto não serve.
+
+## Reproduzindo o setup completo
+
+O kernel sozinho só te dá root. Para chegar em BASIC + DEVICE + STRONG no Play Integrity, esta é a pilha, na ordem:
+
+| # | módulo | por quê |
+|---|---|---|
+| 1 | [SukiSU Ultra v4.1.3](https://github.com/SukiSU-Ultra/SukiSU-Ultra/releases/tag/v4.1.3) (APK) | gerenciador |
+| 2 | [NeoZygisk v2.3](https://github.com/JingMatrix/NeoZygisk/releases) | Zygisk — sem ele nada abaixo funciona |
+| 3 | [Play Integrity Fork v17](https://github.com/osm0sis/PlayIntegrityFork/releases) | spoof de fingerprint |
+| 4 | [Tricky Store v1.4.1](https://github.com/5ec1cff/TrickyStore/releases) | attestation de chave |
+| 5 | [Yurikey Manager](https://github.com/Yurii0307/yurikey/releases) | fornece a keybox que o Tricky Store usa |
+
+Opcional: [Vector](https://github.com/JingMatrix/Vector/releases) se quiser framework Xposed (instala o app como `org.lsposed.manager`).
+
+Depois de instalar o Play Integrity Fork, rode o **Ação** dele no gerenciador (ou `sh /data/adb/modules/playintegrityfix/autopif4.sh`) para buscar uma fingerprint válida — ele vem sem configuração nenhuma.
+
+Dois avisos que custaram tempo para descobrir:
+
+- **O Tricky Store não é opcional neste aparelho.** O TEE do g34 é quebrado (`teeBroken=true`), então sem ele o keystore falha em gerar a chave de attestation (`KeyStoreException -10003`) e o Play Integrity falha **antes de avaliar** — cai até o BASIC. Desligar o TS "para isolar um problema" produz exatamente o sintoma que se quer diagnosticar.
+- **Só um provedor de Zygisk por vez.** NeoZygisk, ReZygisk e Zygisk Next se excluem — remova o antigo antes de instalar o novo.
+
+A fingerprint que o `autopif4` busca é canary e expira em algumas semanas; quando o DEVICE começar a falhar, rode o Ação de novo. Keybox pública (como a do Yurikey) é revogada pelo Google com o tempo; quando o STRONG cair, é isso.
 
 ## O que foi preciso corrigir
 
