@@ -103,6 +103,23 @@ Cinco problemas que não estão documentados em lugar nenhum. Cada um está reso
 
 **5. Conceder root a um app falhava com `Unsupported profile version: 3`.** O gerenciador v4.1.3 manda `app_profile` v3; este kernel define `KSU_APP_PROFILE_VER 4` e exigia igualdade exata. O kernel **já sabe migrar** perfis antigos (faz isso ao ler a allowlist do disco, via `migrate_profile()`) — só faltava aplicar a mesma migração no caminho que vem do gerenciador. (`45-fix-profile-ver.py`)
 
+**6. `/system/bin/su` visível para qualquer app (detecção de root trivial).** No caminho de hook manual, `ksu_handle_execveat_sucompat()` checa a allowlist antes de agir, mas `ksu_handle_faccessat()` e `ksu_handle_stat()` **não checavam nada** — redirecionavam `su`→`sh` para todo processo. Como `/system/bin/sh` existe, qualquer app fazendo `access("/system/bin/su")` ou `stat()` recebia sucesso. É o teste de root de uma linha, e é o que apps de banco brasileiros usam ("sistema Android não homologado"). O fix replica a checagem de allowlist que o `execve` já fazia nos dois handlers: app autorizado continua achando o su, app comum recebe `ENOENT`. (`68-gate-sucompat.py`)
+
+## Escondendo de apps de banco / anti-root
+
+Passar no Play Integrity **não basta** para apps de banco brasileiros — eles rodam checagens próprias, fora da API do Google, e cada um checa coisas diferentes. Os itens abaixo cobrem os vetores mais comuns. O que é a nível de kernel já vem no build; o resto é configuração do aparelho.
+
+**Já resolvido no kernel (vale para todos os apps):**
+- `/system/bin/su` retorna `ENOENT` para apps não autorizados (item 6 acima).
+
+**Configuração do aparelho (por app / manual):**
+- **Frameworks Xposed (LSPosed/Vector) injetam em todo processo** e deixam um `/memfd:zygisk-module` mapeado — visível a qualquer app que leia o próprio `/proc/self/maps`. Foi o que travava o Banco Inter aqui. O PIF se auto-exclui de apps na denylist; o LSPosed **não**. Para apps de banco, **desligue o Vector/LSPosed** (`ksud module disable zygisk_vector` + reboot). Escopo por-app do LSPosed não basta: o framework injeta mesmo fora do escopo.
+- **Nome do gerenciador visível.** `com.sukisu.ultra` e `org.lsposed.manager` aparecem para qualquer app que liste pacotes. Use "reempacotar com nome aleatório" no app do SukiSU; oculte/remova o app do LSPosed.
+- **Ponha o app do banco na denylist do NeoZygisk** e ligue "umount modules" no perfil dele no SukiSU.
+- **Cuidado com módulos que fazem `mount --bind` sobre `/proc` ou `/sys`** (spoof de serial, cmdline etc.). Um bind de `/data/adb` por cima de `/proc/cmdline` aparece no `/proc/mounts` como um mount `f2fs` sobre procfs — anomalia gritante. Se precisar spoofar serial, faça por KPM (kernel), não por bind-mount. `CONFIG_KPM` está desligado neste build; ligue-o se for esse o caso.
+
+Detecção de banco é um alvo móvel: estes passos cobrem o que apps checam hoje, não são garantia permanente.
+
 ## Como isto foi validado
 
 Os módulos do vendor da Motorola são **binários pré-compilados**, com `CONFIG_MODVERSIONS=y`: se um único CRC de símbolo divergir, o módulo é recusado no boot — sem touch, sem áudio, sem câmera. Então nada foi flashado sem passar por dois portões (`07-verify-abi.py`, `15-coverage.py`):
